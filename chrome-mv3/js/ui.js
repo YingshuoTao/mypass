@@ -1,261 +1,514 @@
-// Popup/options UI logic, ported from src/ui.coffee.
-//
-// Differences from the original: jQuery and Bootstrap's typeahead are gone.
-// Site suggestions now use a native <datalist>, and the passphrase plain-text
-// toggle flips input.type instead of swapping the element. The save/load
-// option state machine and password-generation flow are preserved.
-
-import { config } from './config.js';
-import { storage } from './storage.js';
-import { parse_site, notify, NO_NOTE } from './util.js';
+// Popup UI controller, aligned with MyPass v2.0.0 behaviour while keeping
+// native DOM and zero dependencies.
+import { DEFAULT_OPTIONS } from './config.js';
+import {
+  storage,
+  parseOptions,
+  loadDefaultOptions,
+  saveSiteOptions,
+} from './storage.js';
+import { parse_site } from './util.js';
 import { PasswdGenerator } from './passwdgen.js';
 
 export { parse_site };
 
 const passwdgen = new PasswdGenerator();
 
+const OPT_STATE = {
+  NOT_FOUND: 0,
+  LOADED: 1,
+  SAVED: 2,
+  CHANGED: 3,
+};
+
 const $ = (id) => document.getElementById(id);
-// Tolerate missing elements: the options page shares these helpers but has no
-// #site / #username / #generation fields. Returning undefined for a missing
-// element mirrors jQuery's old $('#missing').val() behaviour the port relies on.
-const val = (id) => { const e = $(id); return e ? e.value : undefined; };
-const setVal = (id, v) => { const e = $(id); if (e) e.value = v; };
+const val = (id) => {
+  const el = $(id);
+  return el ? el.value : '';
+};
+const setVal = (id, v) => {
+  const el = $(id);
+  if (el) el.value = v;
+};
 
+let siteOptionState = OPT_STATE.NOT_FOUND;
+let defaultOptions = { ...DEFAULT_OPTIONS };
 let knownSites = new Set();
+let currentPassword = '';
+let generateToken = 0;
+let debounceTimer = null;
+let saveSiteTimer = null;
+let copyTimer = null;
+let showPassphrase = false;
 
-function gather_input() {
-  return {
-    salt: val('salt'),
-    site: val('site'),
-    passphrase: val('passphrase'),
-    num_symbol: Number(val('num_symbol')),
-    length: Number(val('length')),
-    generation: Number(val('generation')),
-    itercnt: 1 << Number(val('hashes')),
-  };
+function setNote(msg) {
+  const info = $('info');
+  if (!info) return;
+  info.textContent = msg;
+  info.hidden = !msg;
 }
 
-// ------------------------------------------------------------------
-// Save/Load default and site password options
-// ------------------------------------------------------------------
-
-export function update_passwd_options(opt) {
-  setVal('username', opt.uname != null ? opt.uname : '');
-  if (opt.nsym != null) setVal('num_symbol', opt.nsym);
-  if (opt.len != null) setVal('length', opt.len);
-  if (opt.gen != null) setVal('generation', opt.gen);
-  if (opt.hashes != null) setVal('hashes', opt.hashes);
+function clearErrorNote() {
+  const info = $('info');
+  if (info && info.textContent.startsWith('Generation failed:')) {
+    setNote('');
+  }
 }
 
-function save_options(site, msg, show_note = true) {
-  if (site === '') return;
+function setGenerating(active) {
+  const badge = $('generating');
+  if (badge) badge.hidden = !active;
+}
+
+function resetCopyButton() {
+  const btn = $('copy-btn');
+  if (!btn) return;
+  btn.classList.remove('copied');
+  const iconCopy = btn.querySelector('.icon-copy');
+  const iconCheck = btn.querySelector('.icon-check');
+  if (iconCopy) iconCopy.hidden = false;
+  if (iconCheck) iconCheck.hidden = true;
+}
+
+function setPassword(pw) {
+  currentPassword = pw || '';
+  const el = $('passwd');
+  if (el) {
+    el.textContent = currentPassword || '—';
+    el.classList.toggle('field-emph', Boolean(currentPassword));
+    el.classList.toggle('text-ink-faint', !currentPassword);
+  }
+  const btn = $('copy-btn');
+  if (btn) {
+    btn.disabled = !currentPassword;
+    if (!currentPassword) {
+      if (copyTimer) {
+        clearTimeout(copyTimer);
+        copyTimer = null;
+      }
+      resetCopyButton();
+    }
+  }
+}
+
+function readOptionsFromForm() {
   const opt = {
-    nsym: val('num_symbol'),
-    len: val('length'),
-    gen: val('generation'),
-    hashes: val('hashes'),
+    nsym: Number(val('num_symbol')),
+    len: Number(val('length')),
+    gen: Number(val('generation')),
+    hashes: Number(val('hashes')),
   };
   const username = val('username');
-  if (username != null && username !== '') opt.uname = username;
-  const obj = {};
-  obj[site] = JSON.stringify(opt);
-  storage.set(obj, msg, show_note);
+  if (username) opt.uname = username;
+  return opt;
 }
 
-export function save_default_options() {
-  save_options(config.options_key, 'Password options');
+function applyOptions(opt) {
+  setVal('username', opt.uname ?? '');
+  setVal('num_symbol', String(opt.nsym ?? defaultOptions.nsym));
+  setVal('length', String(opt.len ?? defaultOptions.len));
+  setVal('generation', String(opt.gen ?? defaultOptions.gen));
+  setVal('hashes', String(opt.hashes ?? defaultOptions.hashes));
 }
 
-export function load_default_options() {
-  storage.get(config.options_key, (json) => {
-    let opt = config.options.default;
-    if (json != null) opt = JSON.parse(json);
-    update_passwd_options(opt);
-    console.log(`default options ${JSON.stringify(opt)}`);
-    load_site_options(set_tabindex);
-  });
+function resetOptionsToDefault() {
+  applyOptions({ ...defaultOptions, uname: '' });
 }
 
-// Ugly hack. For gen_passwd to know whether options are loaded, saved, etc.
-const OPTION_STATE = { NOT_FOUND: 1, LOADED: 2, SAVED: 3, CHANGED: 4 };
-let site_option_state = OPTION_STATE.NOT_FOUND;
-
-function save_site_options(show_note = true) {
-  const site = val('site');
-  save_options(site, `Options for <b>${site}</b>`, show_note);
-  site_option_state = OPTION_STATE.SAVED;
-}
-
-function load_site_options(cb = null) {
-  const site = val('site');
-  if (!site) { if (cb) cb(); return; } // no #site element (options page) or empty
-  if (site_option_state === OPTION_STATE.LOADED || site_option_state === OPTION_STATE.SAVED) {
-    if (cb) cb();
-    return;
+function renderSiteSuggestions(sites) {
+  const list = $('site-suggestions');
+  if (!list) return;
+  list.textContent = '';
+  for (const site of sites) {
+    const opt = document.createElement('option');
+    opt.value = site;
+    list.appendChild(opt);
   }
-  console.log(`loading options for ${site}`);
-  storage.get(site, (json) => {
+}
+
+async function refreshSiteSuggestions() {
+  try {
+    const sites = await storage.allSites();
+    knownSites = new Set(sites);
+    renderSiteSuggestions(sites);
+  } catch (err) {
+    setNote(`Failed to load sites: ${err.message}`);
+  }
+}
+
+function cancelPendingGenerate() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+}
+
+function cancelPendingSave() {
+  if (saveSiteTimer) {
+    clearTimeout(saveSiteTimer);
+    saveSiteTimer = null;
+  }
+}
+
+async function loadCurrentSiteOptions() {
+  const site = val('site');
+  if (!site) return false;
+  try {
+    const json = await storage.get(site);
+    // Ignore stale response if the user edited the site field while awaiting.
+    if (val('site') !== site) return false;
     if (json != null) {
-      site_option_state = OPTION_STATE.LOADED;
-      const opt = JSON.parse(json);
-      console.log(`loaded options for ${site}: ${json}`);
-      update_passwd_options(opt);
-      if (not_enough_input()) notify(`Option for <b>${site}</b> loaded.`);
-    } else {
-      site_option_state = OPTION_STATE.NOT_FOUND;
+      siteOptionState = OPT_STATE.LOADED;
+      applyOptions(parseOptions(json, defaultOptions));
+      return true;
     }
-    if (cb) cb();
-  });
-}
-
-// ------------------------------------------------------------------
-// Event handlers
-// ------------------------------------------------------------------
-
-function not_enough_input() {
-  return val('site') === '' || val('salt') === '' || val('passphrase') === '';
-}
-
-// Save site options and generate password.
-export async function gen_passwd(show_note = true) {
-  const site = val('site');
-
-  let opt_msg = '';
-  let options_saved = false;
-  // make sure we save password options even if password is not generated
-  if (site !== '') {
-    if (site_option_state === OPTION_STATE.LOADED) {
-      opt_msg = 'Using loaded options.';
-    } else if (site_option_state === OPTION_STATE.NOT_FOUND || site_option_state === OPTION_STATE.CHANGED) {
-      save_site_options(NO_NOTE);
-      options_saved = true;
-      opt_msg += 'Options also saved.';
-    }
-  }
-
-  if (not_enough_input()) {
-    if (options_saved) notify(`Options for <b>${site}</b> saved.`);
+    siteOptionState = OPT_STATE.NOT_FOUND;
+    resetOptionsToDefault();
+    return false;
+  } catch (err) {
+    setNote(`Failed to load options: ${err.message}`);
     return false;
   }
-
-  const input = gather_input();
-  const p = await passwdgen.generate(input);
-  setVal('passwd', p);
-
-  const msg = `Password for <b>${site}</b> generated. <br />`;
-  if (show_note) notify(`${msg} ${opt_msg}`);
-  return true;
 }
 
-let lastInputTime = 0;
-const delayTime = 500;
+async function saveCurrentSiteOptions(showNote = false) {
+  const site = val('site');
+  if (!site) return;
+  const opt = readOptionsFromForm();
+  try {
+    await saveSiteOptions(site, opt);
+    if (val('site') === site) {
+      siteOptionState = OPT_STATE.SAVED;
+    }
+    if (!knownSites.has(site)) {
+      knownSites.add(site);
+      renderSiteSuggestions([...knownSites].sort((a, b) => a.localeCompare(b)));
+    }
+    if (showNote) {
+      setNote(`Options for ${site} saved.`);
+    }
+  } catch (err) {
+    setNote(`Save failed: ${err.message}`);
+  }
+}
 
-function delay_call(cb, delay = delayTime) {
-  const triggerTime = lastInputTime = Date.now();
-  setTimeout(() => {
-    if (triggerTime === lastInputTime) cb();
+function scheduleSaveSite(delay = 500) {
+  cancelPendingSave();
+  saveSiteTimer = setTimeout(() => {
+    saveSiteTimer = null;
+    void saveCurrentSiteOptions(false);
   }, delay);
 }
 
-export function site_update() {
-  // update lastInputTime here, so the delayed gen_passwd will not trigger
-  lastInputTime = Date.now();
-  site_option_state = OPTION_STATE.CHANGED;
+export function scheduleGenerate(delay = 500) {
+  cancelPendingGenerate();
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    void runGenerate({ saveIfIncomplete: false });
+  }, delay);
+}
 
-  // Equivalent of the old typeahead "updater": when the field holds a site we
-  // already have options for (e.g. picked from the datalist), load them and
-  // generate right away.
+export async function runGenerate({ saveIfIncomplete = false } = {}) {
+  const salt = val('salt');
   const site = val('site');
+  const passphrase = val('passphrase');
+  const complete = Boolean(salt && site && passphrase);
+
+  if (!complete) {
+    generateToken++;
+    setGenerating(false);
+    setPassword('');
+    if (
+      saveIfIncomplete &&
+      site &&
+      (siteOptionState === OPT_STATE.NOT_FOUND || siteOptionState === OPT_STATE.CHANGED)
+    ) {
+      await saveCurrentSiteOptions(true);
+    }
+    return false;
+  }
+
+  // Persist site options when generating a password (never on initial empty open).
+  if (siteOptionState === OPT_STATE.NOT_FOUND || siteOptionState === OPT_STATE.CHANGED) {
+    await saveCurrentSiteOptions(false);
+  }
+
+  const opt = readOptionsFromForm();
+  const token = ++generateToken;
+  setGenerating(true);
+
+  try {
+    const pw = await passwdgen.generate({
+      salt,
+      site,
+      passphrase,
+      num_symbol: opt.nsym,
+      length: opt.len,
+      generation: opt.gen,
+      itercnt: 1 << opt.hashes,
+    });
+    // Guard against out-of-order async derivation completion.
+    if (token === generateToken) {
+      setPassword(pw);
+      clearErrorNote();
+    }
+    return token === generateToken;
+  } catch (err) {
+    if (token === generateToken) {
+      setPassword('');
+      setNote(`Generation failed: ${err.message}`);
+    }
+    return false;
+  } finally {
+    if (token === generateToken) {
+      setGenerating(false);
+    }
+  }
+}
+
+export function onSaltInput() {
+  storage.setSalt(val('salt'));
+  scheduleGenerate(500);
+}
+
+export async function onSiteInput() {
+  cancelPendingGenerate();
+  cancelPendingSave();
+  const site = val('site');
+
+  if (!site) {
+    siteOptionState = OPT_STATE.NOT_FOUND;
+    resetOptionsToDefault();
+    generateToken++;
+    setGenerating(false);
+    setPassword('');
+    return;
+  }
+
   if (knownSites.has(site)) {
-    site_option_state = OPTION_STATE.NOT_FOUND; // allow load_site_options to run
-    load_site_options(() => gen_passwd());
+    const loaded = await loadCurrentSiteOptions();
+    if (val('site') !== site) return;
+    if (loaded && val('salt') && val('passphrase')) {
+      scheduleGenerate(50);
+    } else if (!val('salt') || !val('passphrase')) {
+      generateToken++;
+      setGenerating(false);
+      setPassword('');
+    }
+    return;
+  }
+
+  if (siteOptionState === OPT_STATE.LOADED || siteOptionState === OPT_STATE.SAVED) {
+    resetOptionsToDefault();
+    siteOptionState = OPT_STATE.NOT_FOUND;
+  } else {
+    siteOptionState = OPT_STATE.CHANGED;
+  }
+
+  if (val('salt') && val('passphrase')) {
+    scheduleGenerate(500);
+  } else {
+    generateToken++;
+    setGenerating(false);
+    setPassword('');
   }
 }
 
-export function site_keypress(e) {
-  if (e.key === 'Enter') gen_passwd();
-}
-
-export function delay_gen_passwd() {
-  delay_call(gen_passwd);
-}
-
-export function salt_update() {
-  storage.set_salt(val('salt'));
-  delay_gen_passwd();
-}
-
-export function username_update() {
-  if (val('site') === '') return;
-  delay_call(save_site_options);
-}
-
-export function passwd_option_update() {
+export async function onSiteChange() {
   const site = val('site');
-  if (site === '') return;
-  site_option_state = OPTION_STATE.CHANGED;
-  gen_passwd();
-}
+  if (!site) return;
 
-export function passwd_onclick() {
-  $('passwd').select();
-}
+  if (siteOptionState !== OPT_STATE.LOADED && siteOptionState !== OPT_STATE.SAVED) {
+    try {
+      const json = await storage.get(site);
+      if (val('site') !== site) return;
+      if (json != null) {
+        siteOptionState = OPT_STATE.LOADED;
+        applyOptions(parseOptions(json, defaultOptions));
+      } else {
+        siteOptionState = OPT_STATE.NOT_FOUND;
+      }
+    } catch (err) {
+      setNote(`Failed to load options: ${err.message}`);
+    }
+  }
 
-export function passphrase_keypress(e) {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    toggle_passphrase();
+  if (val('salt') && val('passphrase')) {
+    scheduleGenerate(50);
   }
 }
 
-function toggle_passphrase() {
+export async function onSiteKeydown(e) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  cancelPendingGenerate();
+  cancelPendingSave();
+
+  const site = val('site');
+  if (
+    site &&
+    knownSites.has(site) &&
+    siteOptionState !== OPT_STATE.LOADED &&
+    siteOptionState !== OPT_STATE.SAVED
+  ) {
+    await loadCurrentSiteOptions();
+  }
+  await runGenerate({ saveIfIncomplete: true });
+}
+
+export function onPassphraseInput() {
+  scheduleGenerate(500);
+}
+
+export function togglePassphrase({ focusInput = true } = {}) {
   const pp = $('passphrase');
-  if (pp.value === '') return;
-  pp.type = pp.type === 'password' ? 'text' : 'password';
-  pp.focus();
-  // do not auto select; put cursor at the end
-  const end = pp.value.length;
-  pp.setSelectionRange(end, end);
-}
+  if (!pp) return;
 
-// ------------------------------------------------------------------
-// Initialization
-// ------------------------------------------------------------------
+  showPassphrase = !showPassphrase;
+  pp.type = showPassphrase ? 'text' : 'password';
 
-function set_site_typeahead() {
-  storage.load_all_sites((sites) => {
-    knownSites = new Set(sites);
-    const list = $('site-list');
-    if (!list) return;
-    list.innerHTML = '';
-    for (const s of sites) {
-      const opt = document.createElement('option');
-      opt.value = s;
-      list.appendChild(opt);
-    }
-  });
-}
+  const btn = $('toggle-passphrase');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(showPassphrase));
+    const label = showPassphrase ? 'Hide passphrase' : 'Show passphrase';
+    btn.setAttribute('title', label);
+    btn.setAttribute('aria-label', label);
+    const iconEye = btn.querySelector('.icon-eye');
+    const iconEyeOff = btn.querySelector('.icon-eye-off');
+    if (iconEye) iconEye.hidden = !showPassphrase;
+    if (iconEyeOff) iconEyeOff.hidden = showPassphrase;
+  }
 
-function set_tabindex() {
-  let index = 1;
-  for (const id of ['salt', 'passphrase', 'site', 'passwd', 'username']) {
-    const e = $(id);
-    if (e && e.value === '') {
-      e.tabIndex = index;
-      if (index === 1) e.focus();
-      index++;
+  if (focusInput) {
+    pp.focus();
+    const end = pp.value.length;
+    try {
+      pp.setSelectionRange(end, end);
+    } catch {
+      // Ignore if selection range is unsupported.
     }
   }
 }
 
-export function init() {
-  console.log('ui init');
+export function onPassphraseKeydown(e) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  togglePassphrase({ focusInput: true });
+}
 
-  site_option_state = OPTION_STATE.NOT_FOUND;
+export function onUsernameInput() {
+  if (!val('site')) return;
+  siteOptionState = OPT_STATE.CHANGED;
+  scheduleSaveSite(500);
+}
 
-  const stored_salt = storage.get_salt();
-  if (stored_salt != null) setVal('salt', stored_salt);
+export function onOptionChange() {
+  if (!val('site')) return;
+  siteOptionState = OPT_STATE.CHANGED;
+  cancelPendingGenerate();
+  cancelPendingSave();
+  void runGenerate({ saveIfIncomplete: true });
+}
 
-  load_default_options();
-  set_site_typeahead();
+export function selectPassword() {
+  if (!currentPassword) return;
+  const el = $('passwd');
+  if (!el || typeof window.getSelection !== 'function') return;
+  const selection = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function fallbackCopyText(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } finally {
+    ta.remove();
+  }
+  if (!ok) {
+    throw new Error('Clipboard unavailable');
+  }
+}
+
+export async function copyPassword() {
+  if (!currentPassword) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(currentPassword);
+    } else {
+      fallbackCopyText(currentPassword);
+    }
+  } catch {
+    try {
+      fallbackCopyText(currentPassword);
+    } catch {
+      setNote('Failed to copy password.');
+      return false;
+    }
+  }
+
+  const btn = $('copy-btn');
+  if (btn) {
+    btn.classList.add('copied');
+    const iconCopy = btn.querySelector('.icon-copy');
+    const iconCheck = btn.querySelector('.icon-check');
+    if (iconCopy) iconCopy.hidden = true;
+    if (iconCheck) iconCheck.hidden = false;
+  }
+  setNote('Password copied.');
+
+  if (copyTimer) clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => {
+    copyTimer = null;
+    resetCopyButton();
+  }, 1400);
+  return true;
+}
+
+function focusFirstEmpty() {
+  for (const id of ['salt', 'site', 'passphrase']) {
+    const el = $(id);
+    if (el && el.value === '') {
+      el.focus();
+      return;
+    }
+  }
+  const pp = $('passphrase');
+  if (pp) pp.focus();
+}
+
+export async function init(initialSite = '') {
+  siteOptionState = OPT_STATE.NOT_FOUND;
+  passwdgen.clearCache();
+
+  const storedSalt = storage.getSalt();
+  if (storedSalt != null) {
+    setVal('salt', storedSalt);
+  }
+
+  try {
+    defaultOptions = await loadDefaultOptions();
+  } catch {
+    defaultOptions = { ...DEFAULT_OPTIONS };
+  }
+  applyOptions({ ...defaultOptions, uname: '' });
+
+  if (initialSite) {
+    setVal('site', initialSite);
+    await loadCurrentSiteOptions();
+  }
+
+  await refreshSiteSuggestions();
+  setPassword('');
+  focusFirstEmpty();
 }

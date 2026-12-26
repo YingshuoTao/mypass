@@ -1,82 +1,151 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>MyPass Options</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MyPass — Options</title>
   <link href="css/style.css" rel="stylesheet">
   <script type="module" src="js/options.js"></script>
 </head>
 <body class="options">
-  <div class="container">
-    <h1 class="page-header">MyPass Options</h1>
-
-    <p>For technical information (how to choose a passphrase, how is the password
-      generated, how are site options stored), please visit the project web site on
-      <a href="https://github.com/cyfdecyf/mypass" target="_blank" rel="noopener">github</a>.</p>
-
-    <hr>
-
-    <p>Default password options:</p>
-    <form autocomplete="off" onsubmit="return false">
-      <div class="field">
-        <label for="num_symbol">Symbols</label>
-        <div class="control">
-          <select id="num_symbol">
-            <option>0</option><option>1</option><option>2</option><option>3</option>
+  <main class="options-shell">
+    <section class="card card-stack">
+      <div>
+        <h2 class="card-title">Default options</h2>
+        <p class="card-subtitle">Applied to new sites without saved options.</p>
+      </div>
+      <div class="defaults-grid">
+        <label class="compact-group">
+          <span class="compact-label">Symbols</span>
+          <select id="num_symbol" class="field field-sm">
+            <option value="0">0</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
           </select>
-        </div>
+        </label>
+
+        <label class="compact-group">
+          <span class="compact-label">Length</span>
+          <select id="length" class="field field-sm">
+            <option value="8">8</option>
+            <option value="9">9</option>
+            <option value="10">10</option>
+            <option value="11">11</option>
+            <option value="12">12</option>
+            <option value="13">13</option>
+            <option value="14">14</option>
+            <option value="15">15</option>
+            <option value="16">16</option>
+            <option value="17">17</option>
+            <option value="18">18</option>
+            <option value="19">19</option>
+            <option value="20">20</option>
+          </select>
+        </label>
+
+        <label class="compact-group">
+          <span class="compact-label">Generation</span>
+          <select id="generation" class="field field-sm">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+            <option value="9">9</option>
+            <option value="10">10</option>
+            <option value="11">11</option>
+            <option value="12">12</option>
+            <option value="13">13</option>
+            <option value="14">14</option>
+            <option value="15">15</option>
+            <option value="16">16</option>
+            <option value="17">17</option>
+            <option value="18">18</option>
+            <option value="19">19</option>
+            <option value="20">20</option>
+          </select>
+        </label>
+
+        <label class="compact-group">
+          <span class="compact-label">Hashes</span>
+          <select id="hashes" class="field field-sm">
+            <option value="1">2^1</option>
+            <option value="2">2^2</option>
+            <option value="3">2^3</option>
+            <option value="4">2^4</option>
+            <option value="5">2^5</option>
+            <option value="6">2^6</option>
+            <option value="7">2^7</option>
+            <option value="8">2^8</option>
+            <option value="9">2^9</option>
+            <option value="10">2^10</option>
+            <option value="11">2^11</option>
+            <option value="12">2^12</option>
+            <option value="13">2^13</option>
+            <option value="14">2^14</option>
+            <option value="15">2^15</option>
+            <option value="16">2^16</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="card card-stack">
+      <div class="sites-header">
+        <h2 class="card-title">Saved sites <span id="site-count" class="count-muted">(0)</span></h2>
+        <input type="text" id="site-filter" class="field field-sm filter-input" placeholder="Filter sites…" aria-label="Filter saved sites" hidden>
       </div>
 
-      <div class="field">
-        <label for="length">Length</label>
-        <div class="control">
-          <select id="length">
-            <option>8</option><option>9</option><option>10</option><option>11</option>
-            <option>12</option><option>13</option><option>14</option><option>15</option>
-            <option>16</option><option>17</option><option>18</option>
-            <option>19</option><option>20</option>
-          </select>
-        </div>
+      <p id="sites-loading" class="empty-msg">Loading…</p>
+
+      <div id="sites-empty" class="empty-state" hidden>
+        <p class="empty-title">No saved sites yet</p>
+        <p class="empty-subtitle">Generate a password once to save options for that site.</p>
       </div>
 
-      <div class="field">
-        <label for="hashes">Hashes</label>
-        <div class="control">
-          <select id="hashes">
-            <option value="1">2^1</option><option value="2">2^2</option>
-            <option value="3">2^3</option><option value="4">2^4</option>
-            <option value="5">2^5</option><option value="6">2^6</option>
-            <option value="7">2^7</option><option value="8">2^8</option>
-            <option value="9">2^9</option><option value="10">2^10</option>
-            <option value="11">2^11</option><option value="12">2^12</option>
-            <option value="13">2^13</option><option value="14">2^14</option>
-            <option value="15">2^15</option><option value="16">2^16</option>
-          </select>
-        </div>
+      <p id="sites-no-match" class="empty-msg" hidden>No matching sites.</p>
+
+      <div id="sites-table-wrap" class="table-wrap" hidden>
+        <table class="sites-table">
+          <thead>
+            <tr>
+              <th>Site</th>
+              <th>User name</th>
+              <th class="col-center">Sym</th>
+              <th class="col-center">Len</th>
+              <th class="col-center">Gen</th>
+              <th class="col-center">Hash</th>
+              <th class="col-actions" aria-label="Actions"></th>
+            </tr>
+          </thead>
+          <tbody id="site-opt"></tbody>
+        </table>
       </div>
-    </form>
+    </section>
 
-    <div id="info"></div>
+    <section class="card theme-row">
+      <label class="card-title" for="theme-choice">Theme</label>
+      <select id="theme-choice" class="field field-sm theme-select">
+        <option value="auto">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </section>
 
-    <hr>
+    <footer class="options-footer">
+      <a href="https://github.com/YingshuoTao/mypass-ng" target="_blank" rel="noopener">mypass-ng</a>
+      · Based on
+      <a href="https://github.com/cyfdecyf/mypass" target="_blank" rel="noopener">MyPass by cyfdecyf</a>
+      (MIT)
+    </footer>
+  </main>
 
-    <p>Manage site options:</p>
-
-    <table>
-      <thead>
-        <tr>
-          <th>Site</th>
-          <th>User name</th>
-          <th>Sym</th>
-          <th>Len</th>
-          <th>Gen</th>
-          <th>Hash</th>
-          <th><span class="invisible">pad__</span></th>
-        </tr>
-      </thead>
-      <tbody id="site-opt"></tbody>
-    </table>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <div id="toast-text" class="card toast-inner"></div>
   </div>
 </body>
 </html>

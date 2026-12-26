@@ -9,7 +9,7 @@
 //
 // generate() is async because Web Crypto is Promise-based.
 
-import { config } from './config.js';
+import { ONESHALLPASS_TAG, PW_MIN_SIZE, PW_MAX_SIZE } from './config.js';
 import { pack } from './msgpack.js';
 
 const utf8 = new TextEncoder();
@@ -43,7 +43,7 @@ export class PasswdGenerator {
     let ret = null;
 
     while (!ret) {
-      const a = ['OneShallPass v2.0', input.salt, input.site, input.generation, i];
+      const a = [ONESHALLPASS_TAG, input.salt, input.site, input.generation, i];
       const msg = pack(a); // Uint8Array, byte-compatible with purepack
       const sig = new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, msg));
       const b64 = bytesToBase64(sig);
@@ -70,6 +70,13 @@ export class PasswdGenerator {
     return this.web_pw_key;
   }
 
+  clearCache() {
+    this.salt = undefined;
+    this.passphrase = undefined;
+    this.itercnt = undefined;
+    this.web_pw_key = undefined;
+  }
+
   // 512-bit key = PBKDF2-HMAC-SHA512(passphrase, salt, itercnt), single output
   // block. This is exactly what the original derived (its custom loop with
   // key_mode 1 as the PBKDF2 block index equals standard PBKDF2 block 1).
@@ -93,7 +100,7 @@ export class PasswdGenerator {
     let lowers = 0;
     let digits = 0;
 
-    for (let i = 0; i < config.pw.min_size; i++) {
+    for (let i = 0; i < PW_MIN_SIZE; i++) {
       const c = pw.charCodeAt(i);
       if (this.is_digit(c)) digits++;
       else if (this.is_upper(c)) caps++;
@@ -104,7 +111,7 @@ export class PasswdGenerator {
     const bad = (x) => x === 0 || x > 5;
     if (bad(digits) || bad(lowers) || bad(caps)) return false;
 
-    for (let i = config.pw.min_size; i < config.pw.max_size; i++) {
+    for (let i = PW_MIN_SIZE; i < PW_MAX_SIZE; i++) {
       if (!this.is_valid(pw.charCodeAt(i))) return false;
     }
 
@@ -118,7 +125,7 @@ export class PasswdGenerator {
     let lowers = 0;
     let digits = 0;
 
-    for (let i = 0; i < config.pw.min_size; i++) {
+    for (let i = 0; i < PW_MIN_SIZE; i++) {
       const c = pw.charCodeAt(i);
       if (this.is_digit(c)) digits++;
       else if (this.is_upper(c)) caps++;
@@ -134,7 +141,7 @@ export class PasswdGenerator {
     if (n <= 0) return input;
     const fn = this.find_class_to_sub(input);
     const indices = [];
-    for (let i = 0; i < config.pw.min_size; i++) {
+    for (let i = 0; i < PW_MIN_SIZE; i++) {
       const c = input.charCodeAt(i);
       if (fn.call(this, c)) {
         indices.push(i);

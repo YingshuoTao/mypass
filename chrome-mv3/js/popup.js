@@ -1,41 +1,64 @@
-// Popup entry point, ported from src/popup.coffee.
+// Popup entry point. Applies theme immediately, seeds the site field from the
+// active tab (via activeTab), and wires DOM events without inline handlers.
+import { initTheme } from './theme.js';
 import * as ui from './ui.js';
 
-function callOnActivePage(callback) {
-  // Opening the popup is a user invocation, so the "activeTab" permission grants
-  // temporary access to the current tab (including its URL) for this query — no
-  // broad "tabs" permission needed.
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    callback(tabs && tabs[0]);
+// Apply saved theme as early as possible to avoid a flash of the wrong scheme.
+initTheme();
+
+function getActiveTab() {
+  return new Promise((resolve) => {
+    if (typeof chrome === 'undefined' || !chrome.tabs || typeof chrome.tabs.query !== 'function') {
+      resolve(null);
+      return;
+    }
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (chrome.runtime && chrome.runtime.lastError) {
+          resolve(null);
+          return;
+        }
+        resolve(tabs && tabs[0] ? tabs[0] : null);
+      });
+    } catch {
+      resolve(null);
+    }
   });
 }
 
-function init() {
-  callOnActivePage((tab) => {
-    // make sure when ui.init is called, site is already filled
-    const site = ui.parse_site(tab && tab.url ? tab.url : '');
-    document.getElementById('site').value = site;
-    ui.init();
-  });
+async function init() {
+  const form = document.getElementById('popup-form');
+  if (form) {
+    form.addEventListener('submit', (e) => e.preventDefault());
+  }
 
-  const on = (id, event, handler) => document.getElementById(id).addEventListener(event, handler);
-  on('site', 'input', ui.site_update);
-  on('site', 'keypress', ui.site_keypress);
-  on('salt', 'input', ui.salt_update);
-  on('passphrase', 'input', ui.delay_gen_passwd);
-  on('passphrase', 'keypress', ui.passphrase_keypress);
-  on('passwd', 'click', ui.passwd_onclick);
-  // password options
-  on('username', 'input', ui.username_update);
-  on('num_symbol', 'change', ui.passwd_option_update);
-  on('length', 'change', ui.passwd_option_update);
-  on('generation', 'change', ui.passwd_option_update);
-  on('hashes', 'change', ui.passwd_option_update);
+  const on = (id, event, handler) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener(event, handler);
+  };
+
+  on('salt', 'input', ui.onSaltInput);
+  on('site', 'input', () => { void ui.onSiteInput(); });
+  on('site', 'change', () => { void ui.onSiteChange(); });
+  on('site', 'keydown', (e) => { void ui.onSiteKeydown(e); });
+  on('passphrase', 'input', ui.onPassphraseInput);
+  on('passphrase', 'keydown', ui.onPassphraseKeydown);
+  on('toggle-passphrase', 'click', () => ui.togglePassphrase({ focusInput: true }));
+  on('passwd', 'click', ui.selectPassword);
+  on('copy-btn', 'click', () => { void ui.copyPassword(); });
+  on('username', 'input', ui.onUsernameInput);
+  on('num_symbol', 'change', ui.onOptionChange);
+  on('length', 'change', ui.onOptionChange);
+  on('generation', 'change', ui.onOptionChange);
+  on('hashes', 'change', ui.onOptionChange);
+
+  const tab = await getActiveTab();
+  const site = ui.parse_site(tab && tab.url ? tab.url : '');
+  await ui.init(site);
 }
 
-// Module scripts run after the document is parsed; guard just in case.
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
+  document.addEventListener('DOMContentLoaded', () => { void init(); });
 } else {
-  init();
+  void init();
 }

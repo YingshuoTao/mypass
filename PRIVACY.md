@@ -23,7 +23,9 @@ Everything stays in your own browser:
   `chrome.storage.sync`. If you have Chrome Sync enabled, Google syncs this
   data across your own signed-in Chrome instances; it is never sent to us.
 - **Your "salt"** (a non-secret label you choose) is stored in the
-  extension's local `localStorage`.
+  extension's local `localStorage` (`##salt##`).
+- **Your theme preference** (`auto`, `light`, or `dark`) is stored in the
+  extension's local `localStorage` (`##mypass_theme##`) and is never synced.
 - **Your passphrase is never stored** — not on disk, not in memory beyond the
   moment of generation, and never transmitted. That is why you re-type it each
   time.

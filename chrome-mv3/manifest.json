@@ -12,9 +12,13 @@
       "19": "icons/icon-19.png",
       "38": "icons/icon-38.png"
     },
+    "default_title": "MyPass",
     "default_popup": "popup.html"
   },
-  "options_page": "options.html",
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "homepage_url": "https://github.com/YingshuoTao/mypass-ng",
   "permissions": [ "activeTab", "storage" ]
 }
