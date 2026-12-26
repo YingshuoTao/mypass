@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- MyPass icon: faithful SVG recreation of the original.
+       Deep-blue rounded square + white padlock + blue asterisk keyhole. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a3a6e"/>
+      <stop offset="1" stop-color="#2d5a9c"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="128" height="128" rx="18" fill="url(#bg)"/>
+
+  <!-- Padlock, centered. Arch (shackle) + body, all white. -->
+  <g fill="#ffffff">
+    <!-- Shackle: a ring, drawn as an evenodd stroke to hollow the middle. -->
+    <path fill-rule="evenodd"
+          d="M44 58 v-8 a20 20 0 0 1 40 0 v8
+             h-12 v-8 a8 8 0 0 0 -16 0 v8 z"/>
+    <!-- Body -->
+    <rect x="36" y="58" width="56" height="44" rx="9"/>
+  </g>
+
+  <!-- Keyhole: blue 6-point asterisk inside the lock body. -->
+  <g stroke="#2d5a9c" stroke-width="6" stroke-linecap="round" transform="translate(64 80)">
+    <line x1="0" y1="-13" x2="0" y2="13"/>
+    <line x1="-11" y1="-6.5" x2="11" y2="6.5"/>
+    <line x1="-11" y1="6.5" x2="11" y2="-6.5"/>
+  </g>
+</svg>
